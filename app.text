@@ -1,0 +1,160 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Email Spoofing Detector</title>
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            max-width: 800px;
+            margin: 0 auto;
+            padding: 20px;
+            background-color: #f4f4f4;
+        }
+        h1 {
+            color: #333;
+        }
+        textarea {
+            width: 100%;
+            height: 200px;
+            padding: 10px;
+            border: 1px solid #ccc;
+            border-radius: 4px;
+            font-family: monospace;
+        }
+        button {
+            background-color: #007bff;
+            color: white;
+            padding: 10px 20px;
+            border: none;
+            border-radius: 4px;
+            cursor: pointer;
+            margin-top: 10px;
+        }
+        button:hover {
+            background-color: #0056b3;
+        }
+        #results {
+            margin-top: 20px;
+            padding: 10px;
+            border-radius: 4px;
+            background-color: #fff;
+            border: 1px solid #ccc;
+        }
+        .safe { color: green; }
+        .warning { color: orange; }
+        .danger { color: red; }
+    </style>
+</head>
+<body>
+    <h1>Email Spoofing Detector</h1>
+    <p>Paste the full email headers below (e.g., from Gmail: Open email > More > Show original) and click Analyze to check for spoofing signs.</p>
+    <textarea id="emailHeaders" placeholder="Paste email headers here..."></textarea>
+    <br>
+    <button onclick="analyzeEmail()">Analyze</button>
+    <div id="results"></div>
+
+    <script>
+        function analyzeEmail() {
+            const headersText = document.getElementById('emailHeaders').value;
+            const resultsDiv = document.getElementById('results');
+            resultsDiv.innerHTML = '';
+
+            if (!headersText.trim()) {
+                resultsDiv.innerHTML = '<p class="danger">Please paste email headers first.</p>';
+                return;
+            }
+
+            // Parse headers into key-value pairs
+            const headers = {};
+            const lines = headersText.split('\n');
+            let currentKey = '';
+            for (let line of lines) {
+                if (line.includes(': ')) {
+                    const [key, ...valueParts] = line.split(': ');
+                    currentKey = key.trim();
+                    headers[currentKey] = valueParts.join(': ').trim();
+                } else if (currentKey && line.trim()) {
+                    headers[currentKey] += ' ' + line.trim();
+                }
+            }
+
+            let score = 0; // 0 = safe, 1-2 = warning, 3+ = danger
+            let issues = [];
+
+            // Check 1: From header vs. Return-Path or Sender
+            const from = headers['From'] || '';
+            const returnPath = headers['Return-Path'] || '';
+            const sender = headers['Sender'] || '';
+            if (from && returnPath && !from.includes(extractDomain(returnPath))) {
+                issues.push('From domain does not match Return-Path (possible spoofing).');
+                score += 2;
+            }
+            if (from && sender && !from.includes(extractDomain(sender))) {
+                issues.push('From domain does not match Sender (possible spoofing).');
+                score += 1;
+            }
+
+            // Check 2: SPF, DKIM, DMARC presence
+            const spf = headers['Received-SPF'] || headers['Authentication-Results']?.includes('spf=pass');
+            const dkim = headers['Authentication-Results']?.includes('dkim=pass');
+            const dmarc = headers['Authentication-Results']?.includes('dmarc=pass');
+            if (!spf) {
+                issues.push('SPF check failed or missing (email may be spoofed).');
+                score += 1;
+            }
+            if (!dkim) {
+                issues.push('DKIM check failed or missing (email may be spoofed).');
+                score += 1;
+            }
+            if (!dmarc) {
+                issues.push('DMARC check failed or missing (email may be spoofed).');
+                score += 1;
+            }
+
+            // Check 3: Received chain (basic anomaly check)
+            const received = headers['Received'] || '';
+            if (received.split('\n').length < 2) {
+                issues.push('Short or suspicious Received chain (possible direct spoofing).');
+                score += 1;
+            }
+
+            // Check 4: Date header (basic freshness check)
+            const date = headers['Date'] || '';
+            if (date) {
+                const emailDate = new Date(date);
+                const now = new Date();
+                const diffDays = (now - emailDate) / (1000 * 60 * 60 * 24);
+                if (diffDays > 30) {
+                    issues.push('Email date is very old (possible replay attack).');
+                    score += 1;
+                }
+            }
+
+            // Determine overall result
+            let resultClass = 'safe';
+            let summary = 'This email appears legitimate.';
+            if (score >= 3) {
+                resultClass = 'danger';
+                summary = 'High risk of spoofing detected!';
+            } else if (score >= 1) {
+                resultClass = 'warning';
+                summary = 'Some suspicious signs detected—verify manually.';
+            }
+
+            resultsDiv.innerHTML = `<h3 class="${resultClass}">${summary}</h3>`;
+            if (issues.length > 0) {
+                resultsDiv.innerHTML += '<ul>' + issues.map(issue => `<li>${issue}</li>`).join('') + '</ul>';
+            } else {
+                resultsDiv.innerHTML += '<p>No major issues found.</p>';
+            }
+        }
+
+        function extractDomain(email) {
+            const match = email.match(/@([^\s>]+)/);
+            return match ? match[1] : '';
+        }
+    </script>
+</body>
+</html>
